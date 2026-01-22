@@ -15,9 +15,87 @@
 """
 
 import random
-import copy 
+import copy
+import json
+import os
 
-totalScore = 0
+SCORES_FILE = os.path.join(os.path.dirname(__file__), "scores.json")
+
+
+def loadScores():
+    if not os.path.exists(SCORES_FILE):
+        return {}
+    try:
+        with open(SCORES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def saveScores(scores):
+    with open(SCORES_FILE, "w", encoding="utf-8") as f:
+        json.dump(scores, f, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def getHitRate(hits, misses):
+    totalShots = hits + misses
+    if totalShots <= 0:
+        return 0.0
+    return hits / totalShots
+
+
+def getHighScore(scores):
+    bestUsername = None
+    bestHits = 0
+    bestMisses = 0
+    bestRate = -1.0
+
+    for username, stats in scores.items():
+        if not isinstance(stats, dict):
+            continue
+        hits = int(stats.get("hits", 0) or 0)
+        misses = int(stats.get("misses", 0) or 0)
+        rate = getHitRate(hits, misses)
+        if rate > bestRate:
+            bestRate = rate
+            bestUsername = username
+            bestHits = hits
+            bestMisses = misses
+        elif rate == bestRate and bestUsername is not None:
+            if hits + misses > bestHits + bestMisses:
+                bestUsername = username
+                bestHits = hits
+                bestMisses = misses
+
+    if bestUsername is None:
+        return None
+    return {
+        "username": bestUsername,
+        "hits": bestHits,
+        "misses": bestMisses,
+        "hitRate": bestRate,
+    }
+
+
+def promptYesNo(message):
+    while True:
+        answer = input(message).strip().lower()
+        if answer in {"y", "yes"}:
+            return True
+        if answer in {"n", "no"}:
+            return False
+        print("Please enter y or n.")
+
+
+def promptUsername(message):
+    while True:
+        username = input(message).strip()
+        if username:
+            return username
+        print("Username cannot be empty.")
 
 def addShip(board, numShips):        
     """ Function Description:
@@ -159,8 +237,12 @@ def playRound(board, numShips):
     shotsTaken = 0
     while shotsTaken < numShots:
         shot = input("Take a shot, Captain! (enter a row and colum value seperated by a space): ")
-        row = int(shot.split()[0])
-        col = int(shot.split()[1])
+        try:
+            row = int(shot.split()[0])
+            col = int(shot.split()[1])
+        except (ValueError, IndexError):
+            print("Captain, you need to enter valid coordinates!")
+            continue
         n = checkFireError(board, row, col)
         if n == True:
             print("Captain, you need to enter valid coordinates!")
@@ -176,7 +258,8 @@ def playRound(board, numShips):
         shotsTaken = shotsTaken + 1 
     print(f"End of round: ")
     displayBoard(board, False)
-    return hits 
+    misses = numShots - hits
+    return hits, misses
 
 def main():    
     """ Function Description:
@@ -184,10 +267,27 @@ def main():
         Parameter(s): No parameters
         Return: None  
     """
+    scores = loadScores()
+    hasExisting = promptYesNo("Do you have an existing username? (y/n): ")
+    if hasExisting:
+        username = promptUsername("Enter your username: ")
+    else:
+        while True:
+            username = promptUsername("Create a new username: ")
+            if username not in scores:
+                break
+            print("That username already exists. Please choose another.")
+
+    if username not in scores or not isinstance(scores.get(username), dict):
+        scores[username] = {"hits": 0, "misses": 0}
+
     currentRound = 0
     numRounds = int(input("Enter the number of rounds of Battleship you want to play: "))
+    sessionHits = 0
+    sessionMisses = 0
     flag = True
     while currentRound < numRounds:
+        flag = True
         while flag:
             size = int(input("Enter the size of the board: "))
             numShips = int(input("Enter the number of ships: "))
@@ -200,11 +300,30 @@ def main():
         board = createBoard(size)
         addShip(board, numShips)
         print(f"\nRound {currentRound + 1}:\n")
-        hits = playRound(board, numShips)
-        global totalScore
-        totalScore += hits
+        hits, misses = playRound(board, numShips)
+        sessionHits += hits
+        sessionMisses += misses
         currentRound += 1
-    print(f"\nFinal Score after {numRounds} round(s) is {totalScore} out {numShips * numRounds}.")
+    totalShots = sessionHits + sessionMisses
+    hitRate = getHitRate(sessionHits, sessionMisses)
+
+    scores[username]["hits"] = int(scores[username].get("hits", 0) or 0) + sessionHits
+    scores[username]["misses"] = int(scores[username].get("misses", 0) or 0) + sessionMisses
+    saveScores(scores)
+
+    print(
+        f"\nFinal Score for {username} after {numRounds} round(s): "
+        f"{sessionHits} hit(s), {sessionMisses} miss(es) "
+        f"({hitRate:.1%} hit rate) out of {totalShots} shot(s)."
+    )
+
+    highScore = getHighScore(scores)
+    if highScore is not None:
+        print(
+            f"Global High Score: {highScore['username']} with "
+            f"{highScore['hits']} hit(s), {highScore['misses']} miss(es) "
+            f"({highScore['hitRate']:.1%} hit rate)."
+        )
     return
 
 if __name__ == '__main__':
